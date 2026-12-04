@@ -1,0 +1,28 @@
+# ── Private data (never commit) ─────────────────────────────
+data/*
+!data/.gitkeep
+config.toml
+mappings/*.toml
+!mappings/*.example.toml
+
+# Spreadsheet / data files anywhere, except fake sample data
+*.numbers
+*.xlsx
+*.xls
+*.csv
+*.parquet
+!sample/*.csv
+
+# ── Python ──────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# ── OS / editors ────────────────────────────────────────────
+.DS_Store
+.vscode/
+.idea/

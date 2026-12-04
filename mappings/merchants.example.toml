@@ -1,0 +1,10 @@
+# Copy this file to merchants.toml and edit it. merchants.toml is git-ignored.
+# Maps raw merchant names to a single group name.
+
+[groups]
+# exact raw names (case-insensitive)
+"Pippo" = ["pippo1", "pippo2"]
+
+[patterns]
+# optional regex, case-insensitive; used when no exact match is found
+"Pippo" = ["^pippo\\d+$"]

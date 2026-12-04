@@ -1,0 +1,11 @@
+# Copy this file to config.toml and edit it. config.toml is git-ignored.
+
+[data]
+# Path to your expenses file (.numbers or .csv), relative to the project root
+path = "data/expenses.numbers"
+# For .numbers files: which sheet/table to read (leave empty for the first one)
+sheet = ""
+table = ""
+
+[mappings]
+merchants = "mappings/merchants.toml"
