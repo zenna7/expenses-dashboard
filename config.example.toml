@@ -9,3 +9,14 @@ table = ""
 
 [mappings]
 merchants = "mappings/merchants.toml"
+
+# Optional: only if your column names differ from the defaults
+# (Month, Place, Expense, Category, Additional Notes, Long, Experience, Home trip, Personal)
+# [columns]
+# "Mese" = "date"
+
+# Optional: where I lived. Each location starts at its date and lasts until the next one.
+# Every location gets its own dashboard tab. (Default: Sundsvall, then Tampere from 2026-08-13)
+# [locations]
+# "Sundsvall" = "2000-01-01"
+# "Tampere" = "2026-08-13"
