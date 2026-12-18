@@ -57,7 +57,9 @@ def read_numbers(path, sheet="", table=""):
     s = doc.sheets[sheet] if sheet else doc.sheets[0]
     t = s.tables[table] if table else s.tables[0]
     rows = t.rows(values_only=True)
-    return pd.DataFrame(rows[1:], columns=rows[0])
+    # Header cells: ignore stray spaces ("Month " == "Month")
+    header = [c.strip() if isinstance(c, str) else c for c in rows[0]]
+    return pd.DataFrame(rows[1:], columns=header)
 
 
 def read_raw(path, sheet="", table=""):

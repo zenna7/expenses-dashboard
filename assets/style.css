@@ -109,6 +109,13 @@ body {
 .flag-chart h4 { margin: 0.4rem 0 0; font-size: 0.9rem; color: #191919; }
 
 /* ── City pages ──────────────────────────────────────────── */
+.top-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px;
+  gap: 1rem;
+}
+
+.filter-card > label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.3rem; }
 .chips { display: flex; gap: 0.4rem; }
 
 .chip {
@@ -169,6 +176,12 @@ body {
 }
 .expense-table td { padding: 0.35rem 0.6rem; border-bottom: 1px solid #f0f0f2; color: #191919; }
 .expense-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.expense-table .group-row td {
+  padding-top: 0.8rem;
+  font-weight: 600;
+  border-bottom: 1px solid #e3e3e6;
+}
+.expense-table .group-row td:last-child { color: #666; font-weight: normal; font-size: 0.8rem; }
 
 /* Collapsible city overview */
 .overview summary {

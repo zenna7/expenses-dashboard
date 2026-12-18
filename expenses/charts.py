@@ -57,6 +57,14 @@ def _highlight(fig, months):
                       fillcolor=SERIES[0], opacity=0.08, line_width=0, layer="below")
 
 
+def _reference_line(fig, y):
+    """Fixed reference line (e.g. € 1,400), labelled in the legend instead of on the line."""
+    fig.add_hline(y=y, line=dict(color=TEXT_2, width=1, dash="dash"))
+    fig.add_trace(go.Scatter(x=[None], y=[None], mode="lines", name=f"€ {y:,.0f}",
+                             line=dict(color=TEXT_2, width=1, dash="dash"),
+                             hoverinfo="skip"))
+
+
 def empty(message="No expenses match the filters", height=320):
     fig = go.Figure()
     fig.add_annotation(text=message, showarrow=False, font=dict(color=TEXT_2, size=14))
@@ -80,16 +88,20 @@ def monthly_trend(df, partial=(), reference=None, months=None, height=320, highl
                     line=dict(color=SERIES[0], width=2)),
         customdata=["partial month · not in average" if p else "" for p in is_partial],
         hovertemplate="€ %{y:,.2f}<br><i>%{customdata}</i><extra></extra>",
+        showlegend=False,
     ))
     avg = monthly_average(totals, partial)
     _hline(fig, avg, f"avg € {avg:,.0f}", "dot")
     if reference:
-        _hline(fig, reference, f"€ {reference:,.0f}", "dash")
+        _reference_line(fig, reference)
     _highlight(fig, highlight)
-    fig.update_layout(hovermode="x unified", showlegend=False)
+    fig.update_layout(hovermode="x unified", showlegend=bool(reference),
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0,
+                                  font=dict(color=TEXT)))
     _month_ticks(fig, len(totals))
     fig.update_yaxes(tickprefix="€ ", rangemode="tozero")
-    return _style(fig, height)
+    fig = _style(fig, height)
+    return fig.update_layout(margin=dict(t=40)) if reference else fig
 
 
 def monthly_by_category(df, order, reference=None, highlight=()):
@@ -116,7 +128,7 @@ def monthly_by_category(df, order, reference=None, highlight=()):
                       legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, traceorder="normal",
                                   font=dict(color=TEXT)))
     if reference:
-        _hline(fig, reference, f"€ {reference:,.0f}", "dash")
+        _reference_line(fig, reference)
     _highlight(fig, highlight)
     _month_ticks(fig, len(totals))
     fig.update_yaxes(tickprefix="€ ")

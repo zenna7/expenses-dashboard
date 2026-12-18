@@ -8,6 +8,8 @@ selections. Below, the view adapts to the selection:
     5+ months  -> KPIs for the selection, heatmap categories x months, merchants
 Clicking a category narrows the merchants (and the expense list) to that category.
 Active flags (1 month only) narrow everything below the KPIs to items with those flags.
+The filter card next to the months removes flagged items from the whole page; a removed
+flag's button disappears.
 At the bottom, a collapsible city overview (the whole stay), with the selection shaded.
 """
 from functools import partial
@@ -33,15 +35,17 @@ MAX_GROUPED = 4  # above this many months, switch to the heatmap
 _city_cache = {}
 
 
-def city_data(location):
+def city_data(location, remove=()):
     """Everything a city page needs: expenses, monthly totals, partial months, cash flow.
-    Cached until the data changes (get_data/get_income return new objects then)."""
+    `remove` = flags whose items are left out. Cached until the data changes
+    (get_data/get_income return new objects then)."""
     full, all_income = get_data(), get_income()
-    key = (location, id(full), id(all_income))
+    remove = tuple(sorted(remove or ()))
+    key = (location, remove, id(full), id(all_income))
     if key not in _city_cache:
-        if len(_city_cache) > 8:
+        if len(_city_cache) > 16:
             _city_cache.clear()
-        df = apply_filters(full, {"location": location})
+        df = apply_filters(full, {"location": location, "remove": list(remove)})
         totals = monthly_totals(df)
         partial_ = [m for m in partial_months(full, location) if m in totals.index]
         income = filter_income(all_income, {"location": location})
@@ -59,12 +63,6 @@ def month_label(m, partial_):
     return pd.Timestamp(m).strftime("%b %Y") + (" ½" if m in partial_ else "")
 
 
-def default_selection(location):
-    _, _, totals, partial_, _ = city_data(location)
-    full_months = [m for m in totals.index if m not in partial_]
-    return [full_months[-1].strftime("%Y-%m-%d")] if full_months else []
-
-
 def section(title, *children):
     return html.Section(className="card", children=[
         html.Div(className="card-header", children=[html.H3(title)]), *children])
@@ -75,20 +73,27 @@ def section(title, *children):
 def layout(location=None, **_):
     return html.Div(className="page", children=[
         dcc.Store(id="loc-location", data=location),
-        dcc.Store(id="loc-selected", data=default_selection(location)),
+        dcc.Store(id="loc-selected", data=[]),
         dcc.Store(id="loc-category", data=None),
         dcc.Store(id="loc-flags", data=[]),
-        html.Section(className="card", children=[
-            html.Div(className="card-header", children=[
-                html.H3("Months"),
-                html.Div(className="chips", children=[
-                    html.Button("Latest", id="loc-latest", className="chip"),
-                    html.Button("Last 3", id="loc-last3", className="chip"),
-                    html.Button("All", id="loc-all", className="chip"),
-                    html.Button("Clear", id="loc-clear", className="chip"),
+        html.Div(className="top-row", children=[
+            html.Section(className="card", children=[
+                html.Div(className="card-header", children=[
+                    html.H3("Months"),
+                    html.Div(className="chips", children=[
+                        html.Button("Latest", id="loc-latest", className="chip"),
+                        html.Button("Last 3", id="loc-last3", className="chip"),
+                        html.Button("All", id="loc-all", className="chip"),
+                        html.Button("Clear", id="loc-clear", className="chip"),
+                    ]),
                 ]),
+                dcc.Graph(id="loc-strip", config=GRAPH_CONFIG),
             ]),
-            dcc.Graph(id="loc-strip", config=GRAPH_CONFIG),
+            html.Section(className="card filter-card", children=[
+                html.Div(className="card-header", children=[html.H3("Filter out")]),
+                dcc.Checklist(id="loc-remove", className="remove", value=[],
+                              options=[{"label": FLAG_LABELS[f], "value": f} for f in FLAGS]),
+            ]),
         ]),
         html.Div(id="loc-top", className="page"),
         html.Div(id="loc-pills", className="hidden", children=[
@@ -138,11 +143,12 @@ for i, name in enumerate(get_locations(), start=1):
     Input("loc-clear", "n_clicks"),
     State("loc-selected", "data"),
     State("loc-location", "data"),
+    State("loc-remove", "value"),
     prevent_initial_call=True,
 )
-def select_months(click, _latest, _last3, _all, _clear, selected, location):
+def select_months(click, _latest, _last3, _all, _clear, selected, location, remove):
     """Month selection; a new selection also clears the category and flags."""
-    _, _, totals, partial_, _ = city_data(location)
+    _, _, totals, partial_, _ = city_data(location, remove)
     months = [m.strftime("%Y-%m-%d") for m in totals.index]
     full_months = [m.strftime("%Y-%m-%d") for m in totals.index if m not in partial_]
     trigger = ctx.triggered_id
@@ -190,6 +196,17 @@ def toggle_flag(*args):
     flags = list(flags or [])
     flags.remove(flag) if flag in flags else flags.append(flag)
     return flags
+
+
+@callback(
+    Output("loc-flags", "data", allow_duplicate=True),
+    Input("loc-remove", "value"),
+    State("loc-flags", "data"),
+    prevent_initial_call=True,
+)
+def drop_removed_flags(remove, flags):
+    """A removed flag can't stay active."""
+    return [f for f in (flags or []) if f not in (remove or [])]
 
 
 # ── month views ──────────────────────────────────────────────
@@ -292,9 +309,10 @@ def multi_month(months, df, totals, partial_, flow, category):
     Output("loc-strip", "figure"),
     Input("loc-selected", "data"),
     Input("loc-location", "data"),
+    Input("loc-remove", "value"),
 )
-def render_strip(selected, location):
-    _, _, totals, partial_, _ = city_data(location)
+def render_strip(selected, location, remove):
+    _, _, totals, partial_, _ = city_data(location, remove)
     return charts.month_strip(totals, selected or [], partial_)
 
 
@@ -305,17 +323,21 @@ def render_strip(selected, location):
     Input("loc-selected", "data"),
     Input("loc-flags", "data"),
     Input("loc-location", "data"),
+    Input("loc-remove", "value"),
 )
-def render_pills(selected, flags, location):
-    """Flag buttons with the month's total per flag; shown for a single month only."""
-    flags = flags or []
-    if not selected or len(selected) != 1:
+def render_pills(selected, flags, location, remove):
+    """Flag buttons with the month's total per flag; shown for a single month only.
+    Removed flags have no button."""
+    remove = remove or []
+    flags = [f for f in (flags or []) if f not in remove]
+    if not selected or len(selected) != 1 or len(remove) == len(FLAGS):
         return "hidden", *[dash.no_update] * (2 * len(FLAGS))
-    _, df, _, _, _ = city_data(location)
+    _, df, _, _, _ = city_data(location, remove)
     mdf = df[df["month"] == pd.Timestamp(selected[0])]
     labels = [[html.B(FLAG_LABELS[f]), f" € {mdf.loc[mdf[f], 'amount'].sum():,.0f}"]
               for f in FLAGS]
-    classes = ["pill active" if f in flags else "pill" for f in FLAGS]
+    classes = ["hidden" if f in remove else "pill active" if f in flags else "pill"
+               for f in FLAGS]
     return "flag-pills", *labels, *classes
 
 
@@ -328,12 +350,14 @@ def render_pills(selected, flags, location):
     Input("loc-category", "data"),
     Input("loc-flags", "data"),
     Input("loc-location", "data"),
+    Input("loc-remove", "value"),
 )
-def render(selected, category, flags, location):
-    _, df, totals, partial_, flow = city_data(location)
-    selected, flags = selected or [], flags or []
+def render(selected, category, flags, location, remove):
+    _, df, totals, partial_, flow = city_data(location, remove)
+    selected = selected or []
+    flags = [f for f in (flags or []) if f not in (remove or [])]
     if not selected:
-        return [html.P("No months selected", className="empty-hint")], [], [], "hidden"
+        return [html.P("Select a month to start", className="empty-hint")], [], [], "hidden"
     if len(selected) == 1:
         top, cat_card, bottom = single_month(selected[0], df, totals, partial_, flow,
                                              category, flags)
@@ -351,13 +375,14 @@ def render(selected, category, flags, location):
     Input("loc-flags", "data"),
     Input("loc-merchant-mode", "value"),
     Input("loc-location", "data"),
+    Input("loc-remove", "value"),
 )
-def render_merchants(selected, category, flags, mode, location):
+def render_merchants(selected, category, flags, mode, location, remove):
     """Merchants for the selected months, narrowed by category and flags."""
-    _, df, _, _, _ = city_data(location)
+    _, df, _, _, _ = city_data(location, remove)
     sdf = df[df["month"].isin(pd.to_datetime(selected or []))]
     if selected and len(selected) == 1:
-        sdf = with_flags(sdf, flags or [])
+        sdf = with_flags(sdf, [f for f in (flags or []) if f not in (remove or [])])
     if category:
         sdf = sdf[sdf["category"] == category]
     title = "Merchants" + (f" · {category}" if category else "")
@@ -376,13 +401,14 @@ def render_merchants(selected, category, flags, mode, location):
     Input("loc-trend-mode", "value"),
     Input("loc-category-mode", "value"),
     Input("loc-overview-summary", "n_clicks"),
+    Input("loc-remove", "value"),
 )
-def update_overview(location, selected, mode, category_mode, toggles):
+def update_overview(location, selected, mode, category_mode, toggles, remove):
     # Starts collapsed and every click on the summary toggles it: odd = open.
     # (Dash doesn't report the <details> open state itself.)
     if not toggles or toggles % 2 == 0:  # collapsed: nothing to draw
         return dash.no_update, dash.no_update, dash.no_update
-    full, df, _, partial_, (flow, _) = city_data(location)
+    full, df, _, partial_, (flow, _) = city_data(location, remove)
     selected = selected or []
     order = top_categories(full)
     trend = (charts.monthly_by_category(df, order, REFERENCE_LINE, highlight=selected)

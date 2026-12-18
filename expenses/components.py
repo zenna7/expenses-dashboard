@@ -7,6 +7,7 @@ from dash import Input, Output, callback, dcc, html
 
 from expenses.processing import FLAGS, monthly_average, monthly_totals
 from expenses.settings import REFERENCE_LINE  # noqa: F401  (re-exported for the pages)
+from expenses.settings import category_color
 
 GRAPH_CONFIG = {"displayModeBar": False}
 FLAG_LABELS = {"long": "Long", "experience": "Experience",
@@ -121,18 +122,27 @@ def kpis(df, partial=(), flow=None):
 # ── month report pieces ──────────────────────────────────────
 
 def expense_table(df):
-    """Plain table of expenses, largest first."""
-    rows = df.sort_values("amount", ascending=False)
-    header = ["Merchant", "Category", "Amount", "Flags", "Notes"]
-    return html.Div(className="table-wrap", children=html.Table(className="expense-table", children=[
-        html.Thead(html.Tr([html.Th(h) for h in header])),
-        html.Tbody([
+    """Expenses grouped by category (biggest category first), each group headed by the
+    category name in its colour and its subtotal; inside a group, largest first."""
+    header = ["Merchant", "Amount", "Flags", "Notes"]
+    body = []
+    totals = df.groupby("category")["amount"].sum().sort_values(ascending=False)
+    for category, total in totals.items():
+        rows = df[df["category"] == category].sort_values("amount", ascending=False)
+        body.append(html.Tr(className="group-row", children=[
+            html.Td(category, style={"color": category_color(category)}),
+            html.Td(f"€ {total:,.2f}", className="num"),
+            html.Td(f"{len(rows)} expenses" if len(rows) > 1 else "1 expense", colSpan=2),
+        ]))
+        body += [
             html.Tr([
                 html.Td(r.merchant),
-                html.Td(r.category),
                 html.Td(f"€ {r.amount:,.2f}", className="num"),
                 html.Td(", ".join(FLAG_LABELS[f] for f in FLAGS if getattr(r, f))),
                 html.Td(r.notes),
             ]) for r in rows.itertuples()
-        ]),
+        ]
+    return html.Div(className="table-wrap", children=html.Table(className="expense-table", children=[
+        html.Thead(html.Tr([html.Th(h) for h in header])),
+        html.Tbody(body),
     ]))

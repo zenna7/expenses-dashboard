@@ -181,6 +181,9 @@ def clean_income(raw, locations=None, since=None, until=None,
     - income arrives at the end of the month, so a month belongs to the location
       at its last day (August 2026 -> Tampere)
     """
+    if month_col not in raw.columns:
+        raise ValueError(f"Income table has no '{month_col}' column. "
+                         f"Found: {list(raw.columns)}")
     df = raw.copy()
     df["month"] = df[month_col].map(_parse_date).astype("datetime64[ns]").dt.to_period("M").dt.to_timestamp()
     df = df.dropna(subset=["month"])
