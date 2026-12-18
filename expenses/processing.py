@@ -108,13 +108,18 @@ def apply_filters(df, state):
         "end": "2026-11-01" | None,
         "categories": [...],               # empty = all
         "merchants": [...],                # merchant groups, empty = all
-        "remove": ["personal", ...],       # drop rows that have any of these flags
+        "remove": ["personal", ...],       # drop rows that have any of these flags;
+                                           # "long" spreads them over 12 months instead
         "flags": {"personal": "only" | "exclude" | "all", ...},
         "location": "Tampere" | None,      # set by the page, not the sidebar
     }
     """
     if not state:
         return df
+    remove = list(state.get("remove") or [])
+    if "long" in remove:  # Long isn't dropped: it's spread over the year (before other filters)
+        df = spread_long(df)
+        remove.remove("long")
     mask = pd.Series(True, index=df.index)
     if state.get("start"):
         mask &= df["month"] >= pd.Timestamp(state["start"])
@@ -126,7 +131,7 @@ def apply_filters(df, state):
         mask &= df["location"] == state["location"]
     if state.get("merchants"):
         mask &= df["merchant_group"].isin(state["merchants"])
-    for flag in state.get("remove") or []:
+    for flag in remove:
         mask &= ~df[flag]
     for flag, mode in (state.get("flags") or {}).items():
         if mode == "only":
@@ -134,6 +139,42 @@ def apply_filters(df, state):
         elif mode == "exclude":
             mask &= ~df[flag]
     return df[mask]
+
+
+SPREAD_MONTHS = 12
+
+
+def spread_window(months):
+    """The 12 months (September -> August) a location's Long expenses are spread over:
+    the academic year the stay starts in (Sundsvall Sep 2025 - Aug 2026,
+    Tampere Sep 2026 - Aug 2027)."""
+    first = min(months)
+    base_year = first.year if first.month >= 8 else first.year - 1
+    return pd.date_range(f"{base_year}-09-01", periods=SPREAD_MONTHS, freq="MS")
+
+
+def spread_long(df):
+    """Replace each Long expense with 1/12 of it in every month of its location's year.
+    Months with no expenses yet get nothing (that share is dropped).
+    Needs the whole dataset (it looks at which months exist), so run it before other filters."""
+    long = df[df["long"]]
+    if long.empty:
+        return df
+    pieces = [df[~df["long"]]]
+    existing = df.groupby("location")["month"].agg(lambda s: set(s))
+    for location, rows in long.groupby("location"):
+        months = existing[location]
+        for m in spread_window(months):
+            if m not in months:
+                continue
+            piece = rows.copy()
+            piece["notes"] = [f"1/12 of € {a:,.2f} ({d:%b %Y})" + (f" · {n}" if n else "")
+                              for a, d, n in zip(rows["amount"], rows["month"], rows["notes"])]
+            piece["amount"] = rows["amount"] / SPREAD_MONTHS
+            piece["month"] = piece["date"] = m
+            piece["year"] = m.year
+            pieces.append(piece)
+    return pd.concat(pieces, ignore_index=True)
 
 
 # ── aggregations ─────────────────────────────────────────────
@@ -235,3 +276,48 @@ def category_average(df, partial=()):
         return pd.Series(dtype=float)
     full = df[df["month"].isin(months)]
     return full.groupby("category")["amount"].sum() / len(months)
+
+
+# ── city comparison ──────────────────────────────────────────
+
+def stay_slots(months):
+    """Position of each month in an academic year that starts in August:
+    first August = 0, September = 1, … the August a year later = 12.
+    The year starts at the August on or before the earliest month."""
+    months = [pd.Timestamp(m) for m in months]
+    if not months:
+        return []
+    first = min(months)
+    base_year = first.year if first.month >= 8 else first.year - 1
+    return [(m.year - base_year) * 12 + m.month - 8 for m in months]
+
+
+def city_stats(df, partial=(), flow=None):
+    """Summary numbers for one city. Averages and cheapest/priciest month use full
+    months only. `flow` = cash_flow() result for the same city (or None)."""
+    totals = monthly_totals(df)
+    full = totals.drop(index=[m for m in partial if m in totals.index])
+    stats = {
+        "n_full": len(full),
+        "avg_spent": full.mean() if not full.empty else 0.0,
+        "cheapest": (full.idxmin(), full.min()) if not full.empty else None,
+        "priciest": (full.idxmax(), full.max()) if not full.empty else None,
+        "biggest": None, "top_categories": [], "most_visited": None,
+        "avg_expense": df["amount"].mean() if not df.empty else 0.0,
+        "income_avg": None, "net_avg": None, "savings_rate": None,
+    }
+    if not df.empty:
+        row = df.loc[df["amount"].idxmax()]
+        stats["biggest"] = (row["amount"], row["merchant_group"], row["category"])
+        share = df.groupby("category")["amount"].sum() / df["amount"].sum()
+        stats["top_categories"] = list(share.nlargest(3).items())
+        visits = df["merchant_group"].value_counts()
+        stats["most_visited"] = (visits.index[0], int(visits.iloc[0]))
+    if flow is not None and not flow.empty:
+        f = flow.drop(index=[m for m in partial if m in flow.index])
+        if not f.empty:
+            stats["income_avg"] = f["income"].mean()
+            stats["net_avg"] = f["net"].mean()
+            income = f["income"].sum()
+            stats["savings_rate"] = f["net"].sum() / income if income else None
+    return stats

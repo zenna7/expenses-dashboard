@@ -28,9 +28,11 @@ def _style(fig, height):
         margin=dict(l=8, r=8, t=8, b=8),
         hoverlabel=dict(bgcolor=SURFACE, font=dict(family=FONT, color=TEXT)),
         barcornerradius=4,
+        dragmode=False,  # no zooming or panning anywhere
     )
-    fig.update_xaxes(showline=True, linecolor=GRID, ticks="", showgrid=False)
-    fig.update_yaxes(showline=False, ticks="", gridcolor=GRID, tickformat=",.0f")
+    fig.update_xaxes(showline=True, linecolor=GRID, ticks="", showgrid=False, fixedrange=True)
+    fig.update_yaxes(showline=False, ticks="", gridcolor=GRID, tickformat=",.0f",
+                     fixedrange=True)
     return fig
 
 
@@ -393,3 +395,142 @@ def category_heatmap(df, months, labels, selected=None):
     fig.update_xaxes(showline=False, side="top")
     fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8)
     return _style(fig, 60 + 28 * len(pivot)).update_layout(margin=dict(t=30))
+
+
+# ── city comparison ──────────────────────────────────────────
+
+AUG_TO_AUG = ["Aug", "Sep", "Oct", "Nov", "Dec", "Jan", "Feb",
+              "Mar", "Apr", "May", "Jun", "Jul", "Aug"]
+
+
+def city_colors(n):
+    """One shade of blue per city, earliest city lightest."""
+    return [shade(SERIES[0], t) for t in month_shades(n)]
+
+
+def compare_monthly(cities, highlight=None):
+    """One line per city over an academic year (Aug → Aug), so the cities line up.
+    cities = [dict(name, slots, values, labels, partial), ...]; partial months hollow.
+    `highlight` = slot (0-12) to shade."""
+    if not any(len(c["values"]) for c in cities):
+        return empty()
+    colors = city_colors(len(cities))
+    fig = go.Figure()
+    for c, color in zip(cities, colors):
+        fig.add_trace(go.Scatter(
+            x=c["slots"], y=c["values"], name=c["name"], mode="lines+markers",
+            showlegend=False, line=dict(color=color, width=2),
+            marker=dict(size=8, color=[SURFACE if p else color for p in c["partial"]],
+                        line=dict(color=color, width=2)),
+            customdata=c["labels"],
+            hovertemplate="%{customdata}<br>€ %{y:,.2f}<extra>" + c["name"] + "</extra>",
+        ))
+        # legend-only entry with a solid marker
+        fig.add_trace(go.Scatter(x=[None], y=[None], name=c["name"], mode="lines+markers",
+                                 line=dict(color=color, width=2),
+                                 marker=dict(size=8, color=color)))
+    if highlight is not None:
+        fig.add_vrect(x0=highlight - 0.5, x1=highlight + 0.5, fillcolor=SERIES[0],
+                      opacity=0.1, line_width=0, layer="below")
+    fig.update_layout(hovermode="x unified",
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0,
+                                  font=dict(color=TEXT)))
+    # No month labels: the slider under the chart names the months
+    fig.update_xaxes(tickvals=list(range(13)), showticklabels=False, range=[-0.5, 12.5])
+    fig.update_yaxes(tickprefix="€ ", rangemode="tozero", automargin=False)
+    # Fixed side margins, so the month slider under the chart can line up (see CSS)
+    return _style(fig, 340).update_layout(margin=dict(t=40, l=64, r=16))
+
+
+def category_compare_bars(values, names, shades=None, selected=None):
+    """Spending per category, one bar per series (e.g. city) side by side.
+    values = {name: Series(category -> €)}. Bars in the category colour, one shade per
+    series (`shades`, default: earliest lightest); biggest difference (or value) on top.
+    Legend shows the shades in grey."""
+    table = pd.DataFrame({n: values[n] for n in names}).fillna(0.0)
+    if table.empty:
+        return empty(height=200)
+    spread = table.max(axis=1) - table.min(axis=1)
+    order = spread if len(names) > 1 else table.iloc[:, 0]
+    table = table.loc[order.sort_values().index]
+    shades = shades or month_shades(len(names))
+    fig = go.Figure()
+    # Horizontal groups put the first trace at the bottom: add in reverse so each group
+    # reads top-down in series order (legend reversed to match)
+    for name, t in reversed(list(zip(names, shades))):
+        colors = [shade(category_color(c), t) for c in table.index]
+        fig.add_trace(go.Bar(
+            x=table[name], y=table.index, orientation="h", name=name, showlegend=False,
+            marker=dict(color=colors, line=dict(color=SURFACE, width=1),
+                        opacity=[1 if not selected or c == selected else 0.25
+                                 for c in table.index]),
+            hoverlabel=dict(font=dict(color=colors), bordercolor=colors),
+            hovertemplate=name + "<br>€ %{x:,.2f}<extra></extra>",
+        ))
+        # legend-only entry: the series' shade, in grey
+        fig.add_trace(go.Bar(x=[None], y=[None], name=name,
+                             marker=dict(color=shade("#8c8c8c", t))))
+    fig.update_layout(barmode="group", bargap=0.25, bargroupgap=0.05, hovermode="closest",
+                      dragmode=False,
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0,
+                                  traceorder="reversed", font=dict(color=TEXT)))
+    fig.update_xaxes(tickprefix="€ ", showgrid=True, gridcolor=GRID)
+    fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8)
+    return _style(fig, 70 + len(table) * (10 + 9 * len(names))).update_layout(margin=dict(t=40))
+
+
+def flag_shares(shares, amounts, names, labels):
+    """Share of spending per flag, one bar per city (city shades of blue).
+    shares/amounts = {city: Series(flag -> share / €)}; labels = {flag: display name}."""
+    flags = [f for f in labels if any(f in shares[n].index for n in names)]
+    if not flags:
+        return empty("No flags left", height=160)
+    colors = city_colors(len(names))
+    fig = go.Figure()
+    for name, color in reversed(list(zip(names, colors))):
+        s = shares[name].reindex(flags, fill_value=0.0)
+        a = amounts[name].reindex(flags, fill_value=0.0)
+        fig.add_trace(go.Bar(
+            x=s.values, y=[labels[f] for f in flags], orientation="h", name=name,
+            marker=dict(color=color), customdata=a.values,
+            text=[f"{v:.0%}" for v in s.values], textposition="outside",
+            textfont=dict(color=TEXT_2), cliponaxis=False,
+            hovertemplate="%{x:.1%} · € %{customdata:,.0f}<extra>" + name + "</extra>",
+        ))
+    fig.update_layout(barmode="group", bargap=0.3, bargroupgap=0.05, dragmode=False,
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0,
+                                  traceorder="reversed", font=dict(color=TEXT)))
+    fig.update_xaxes(showticklabels=False, showline=False, showgrid=False)
+    fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8,
+                     categoryorder="array", categoryarray=[labels[f] for f in flags][::-1])
+    return _style(fig, 60 + len(flags) * (20 + 18 * len(names))).update_layout(
+        margin=dict(t=40, r=50))
+
+
+def category_pies(values, names, selected=None):
+    """One pie per series (e.g. city), side by side, in the category colours.
+    values = {name: Series(category -> €)}. A selected category is pulled out.
+    Only slices of 4% or more get a label."""
+    names = [n for n in names if values[n].sum() > 0]
+    if not names:
+        return empty(height=360)
+    fig = go.Figure()
+    width = 1 / len(names)
+    for i, name in enumerate(names):
+        s = values[name].sort_values(ascending=False)
+        share = s / s.sum()
+        fig.add_trace(go.Pie(
+            labels=s.index, values=s.values, sort=False, direction="clockwise",
+            domain=dict(x=[i * width + 0.04, (i + 1) * width - 0.04], y=[0, 0.86]),
+            marker=dict(colors=[category_color(c) for c in s.index],
+                        line=dict(color=SURFACE, width=2)),
+            pull=[0.08 if c == selected else 0 for c in s.index],
+            texttemplate=["%{label}<br>%{percent:.0%}" if v >= 0.04 else "" for v in share],
+            textposition="outside", textfont=dict(color=TEXT),
+            hovertemplate="%{label}<br>€ %{value:,.2f} · %{percent}<extra>" + name + "</extra>",
+        ))
+        # title above the pie, clear of the outside labels
+        fig.add_annotation(text=name, x=(i + 0.5) * width, y=1.0, xref="paper", yref="paper",
+                           showarrow=False, font=dict(color=TEXT, size=13))
+    fig.update_layout(showlegend=False)
+    return _style(fig, 440).update_layout(margin=dict(t=30, b=30, l=30, r=30))

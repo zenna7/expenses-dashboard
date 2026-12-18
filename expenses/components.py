@@ -9,7 +9,8 @@ from expenses.processing import FLAGS, monthly_average, monthly_totals
 from expenses.settings import REFERENCE_LINE  # noqa: F401  (re-exported for the pages)
 from expenses.settings import category_color
 
-GRAPH_CONFIG = {"displayModeBar": False}
+# No toolbar, no scroll/double-click zoom (axes are also fixed in charts._style)
+GRAPH_CONFIG = {"displayModeBar": False, "scrollZoom": False, "doubleClick": False}
 FLAG_LABELS = {"long": "Long", "experience": "Experience",
                "home_trip": "Home trip", "personal": "Personal"}
 
@@ -121,21 +122,23 @@ def kpis(df, partial=(), flow=None):
 
 # ── month report pieces ──────────────────────────────────────
 
-def expense_table(df):
+def expense_table(df, show_month=False):
     """Expenses grouped by category (biggest category first), each group headed by the
-    category name in its colour and its subtotal; inside a group, largest first."""
-    header = ["Merchant", "Amount", "Flags", "Notes"]
+    category name in its colour and its subtotal; inside a group, largest first.
+    show_month adds a Month column (for tables that span several months)."""
+    header = (["Month"] if show_month else []) + ["Merchant", "Amount", "Flags", "Notes"]
+    lead = [html.Td()] if show_month else []  # keeps group rows aligned with the columns
     body = []
     totals = df.groupby("category")["amount"].sum().sort_values(ascending=False)
     for category, total in totals.items():
         rows = df[df["category"] == category].sort_values("amount", ascending=False)
-        body.append(html.Tr(className="group-row", children=[
+        body.append(html.Tr(className="group-row", children=lead + [
             html.Td(category, style={"color": category_color(category)}),
             html.Td(f"€ {total:,.2f}", className="num"),
             html.Td(f"{len(rows)} expenses" if len(rows) > 1 else "1 expense", colSpan=2),
         ]))
         body += [
-            html.Tr([
+            html.Tr(([html.Td(f"{r.month:%b %Y}")] if show_month else []) + [
                 html.Td(r.merchant),
                 html.Td(f"€ {r.amount:,.2f}", className="num"),
                 html.Td(", ".join(FLAG_LABELS[f] for f in FLAGS if getattr(r, f))),

@@ -105,9 +105,9 @@ def test_cash_flow(df, income):
 
 
 def test_remove_flags(df):
-    out = processing.apply_filters(df, {"remove": ["personal", "long"]})
-    assert not out["personal"].any() and not out["long"].any()
-    assert len(out) == len(df[~df["personal"] & ~df["long"]])
+    out = processing.apply_filters(df, {"remove": ["personal", "experience"]})
+    assert not out["personal"].any() and not out["experience"].any()
+    assert len(out) == len(df[~df["personal"] & ~df["experience"]])
 
 
 def test_monthly_totals_forced_range(df):
@@ -133,3 +133,52 @@ def test_every_category_has_a_fixed_colour(df):
     assert set(df["category"]) <= set(CATEGORY_COLORS)
     assert REST not in CATEGORY_COLORS          # the grouping label never clashes with a category
     assert len(set(CATEGORY_COLORS.values())) == len(CATEGORY_COLORS)  # no two share a colour
+
+
+def test_stay_slots_start_in_august():
+    sundsvall = pd.date_range("2025-09-01", "2026-08-01", freq="MS")
+    assert processing.stay_slots(sundsvall) == list(range(1, 13))     # Sep=1 … Aug=12
+    tampere = pd.date_range("2026-08-01", "2026-11-01", freq="MS")
+    assert processing.stay_slots(tampere) == [0, 1, 2, 3]             # Aug=0 … Nov=3
+    assert processing.stay_slots([pd.Timestamp("2026-03-01")]) == [7]  # base Aug 2025
+
+
+def test_city_stats(df, income):
+    sundsvall = processing.apply_filters(
+        prepare(read_raw(SAMPLE_PATH), DEFAULT_COLUMNS, MAPPING, LOCATIONS),
+        {"location": "Sundsvall"})
+    partial = [pd.Timestamp("2026-08-01")]
+    flow, _ = processing.cash_flow(sundsvall,
+                                   processing.filter_income(income, {"location": "Sundsvall"}))
+    s = processing.city_stats(sundsvall, partial, flow)
+    totals = processing.monthly_totals(sundsvall).drop(partial)
+    assert s["n_full"] == len(totals)
+    assert s["cheapest"] == (totals.idxmin(), totals.min())       # August half never wins
+    assert s["priciest"] == (totals.idxmax(), totals.max())
+    assert len(s["top_categories"]) == 3 and s["top_categories"][0][0] == "Rent"
+    assert s["biggest"][0] == sundsvall["amount"].max()
+    assert s["income_avg"] == pytest.approx(flow.drop(partial, errors="ignore")["income"].mean())
+
+
+def test_long_is_spread_not_removed():
+    df = prepare(read_raw(SAMPLE_PATH), DEFAULT_COLUMNS, MAPPING, LOCATIONS)
+    spread = processing.apply_filters(df, {"remove": ["long"]})
+    long_before = df[df["long"]]
+    long_after = spread[spread["long"]]
+
+    # Sundsvall: Sep 2025 - Aug 2026 all exist -> the full amount is kept, 1/12 per month
+    s_before = long_before[long_before["location"] == "Sundsvall"]["amount"].sum()
+    s_after = long_after[long_after["location"] == "Sundsvall"]
+    assert s_after["amount"].sum() == pytest.approx(s_before)
+    assert set(s_after["month"]) == set(pd.date_range("2025-09-01", "2026-08-01", freq="MS"))
+
+    # Tampere: window Sep 2026 - Aug 2027, only Sep-Nov exist -> 3/12 kept, nothing later
+    t_before = long_before[long_before["location"] == "Tampere"]["amount"].sum()
+    t_after = long_after[long_after["location"] == "Tampere"]
+    assert t_after["amount"].sum() == pytest.approx(t_before * 3 / 12)
+    assert set(t_after["month"]) <= set(pd.date_range("2026-09-01", "2026-11-01", freq="MS"))
+
+    # everything that isn't Long is untouched, and other removals still drop rows
+    assert spread[~spread["long"]]["amount"].sum() == pytest.approx(df[~df["long"]]["amount"].sum())
+    both = processing.apply_filters(df, {"remove": ["long", "personal"]})
+    assert not both["personal"].any()

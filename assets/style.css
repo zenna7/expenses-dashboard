@@ -193,3 +193,37 @@ body {
 }
 .overview[open] summary { margin-bottom: 0.8rem; }
 .overview .card { border: none; padding: 0; }
+
+/* ── Compare page ────────────────────────────────────────── */
+.kpi-lines {
+  margin-top: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #f0f0f2;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+  color: #666;
+}
+.kpi-lines div { display: flex; justify-content: space-between; }
+.kpi-lines div span:last-child { color: #191919; font-variant-numeric: tabular-nums; }
+
+.facts-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.facts-table th {
+  text-align: left;
+  font-size: 0.85rem;
+  color: #191919;
+  padding: 0.4rem 0.6rem;
+  border-bottom: 1px solid #e3e3e6;
+}
+.facts-table td { padding: 0.45rem 0.6rem; border-bottom: 1px solid #f0f0f2; color: #191919; }
+.facts-table .fact { color: #666; width: 160px; }
+.facts-table .cat { font-weight: 600; }
+
+/* Line the slider's marks up with the chart's months: plot area = card width minus the
+   chart's 64px left / 16px right margins; each month is 1/13 of it, marks sit mid-month */
+.month-slider {
+  box-sizing: border-box;
+  width: calc((100% - 80px) * 12 / 13) !important;   /* first to last month */
+  margin: 0.2rem 0 0.4rem calc(64px + (100% - 80px) / 26);
+}

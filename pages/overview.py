@@ -8,7 +8,8 @@ from dash import Input, Output, State, callback, dcc, html
 
 from expenses import charts
 from expenses.components import (FLAG_LABELS, GRAPH_CONFIG, REFERENCE_LINE, card,
-                                 filter_sidebar, joined_card, kpis, panel, toggle)
+                                 expense_table, filter_sidebar, joined_card, kpis, panel,
+                                 toggle)
 from expenses.data import get_data, get_income
 from expenses.settings import REST
 from expenses.processing import (FLAGS, apply_filters, cash_flow, filter_income,
@@ -32,6 +33,7 @@ def layout(**_):
                                                ("category", "By category")], "total")),
                 panel("By category", "ov-categories",
                       toggle("ov-category-mode", [("bars", "Bars"), ("pie", "Pie")], "bars")),
+                html.Div(id="ov-expenses"),
             ),
             html.Section(className="card", children=[
                 html.Div(className="card-header", children=[
@@ -121,3 +123,14 @@ def toggle_category(click, selected):
     else:
         selected.append(category)
     return selected, None  # reset clickData so the same bar can be clicked again
+
+
+
+@callback(Output("ov-expenses", "children"), Input("filter-state", "data"))
+def update_expenses(state):
+    """Expenses of the selected categories (chart clicks or the sidebar), all filters applied."""
+    state = state or {}
+    if not state.get("categories"):
+        return []
+    df = apply_filters(get_data(), state)
+    return expense_table(df, show_month=True)
