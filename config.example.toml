@@ -3,13 +3,14 @@
 [data]
 # Path to your expenses file (.numbers or .csv), relative to the project root
 path = "data/expenses.numbers"
-# For .numbers files: which sheet/table to read (leave empty for the first one)
+# For .numbers files: which page (sheet) / table to read. Leave empty to search every
+# page for the table whose header has the expense columns.
 sheet = ""
 table = ""
 
 [income]
 # Income table: Month, one column per source, TOTAL. Read from the same file as
-# [data] unless you add a path here. Set sheet/table to where the table lives.
+# [data] unless you add a path here. Leave sheet/table empty to search every page.
 sheet = "Income"
 table = ""
 

@@ -12,6 +12,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+desktop = ["pywebview>=5"]  # own window: python desktop.py
 
 [build-system]
 requires = ["setuptools>=68"]

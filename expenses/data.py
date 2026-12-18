@@ -50,22 +50,42 @@ def load_config():
 
 # ── readers ──────────────────────────────────────────────────
 
-def read_numbers(path, sheet="", table=""):
+def _header(t):
+    """First row of a table; header cells ignore stray spaces ("Month " == "Month")."""
+    rows = t.rows(values_only=True)
+    return [c.strip() if isinstance(c, str) else c for c in rows[0]] if rows else []
+
+
+def read_numbers(path, sheet="", table="", required=()):
+    """Read one table of a .numbers file (first row = header).
+
+    sheet/table pick it by name. Left empty, every page (sheet) and table is searched
+    for the first one whose header has all the `required` columns.
+    """
     from numbers_parser import Document  # only needed for .numbers files
 
     doc = Document(path)
-    s = doc.sheets[sheet] if sheet else doc.sheets[0]
-    t = s.tables[table] if table else s.tables[0]
-    rows = t.rows(values_only=True)
-    # Header cells: ignore stray spaces ("Month " == "Month")
-    header = [c.strip() if isinstance(c, str) else c for c in rows[0]]
-    return pd.DataFrame(rows[1:], columns=header)
+    sheets = [doc.sheets[sheet]] if sheet else list(doc.sheets)
+    seen = []
+    for s in sheets:
+        tables = [s.tables[table]] if table else list(s.tables)
+        for t in tables:
+            header = _header(t)
+            seen.append(f"{s.name} / {t.name}: {header}")
+            if set(required) <= set(header):
+                rows = t.rows(values_only=True)
+                df = pd.DataFrame(rows[1:], columns=range(len(header)))
+                # keep only columns that have a header (Numbers tables often have empty ones)
+                keep = [i for i, h in enumerate(header) if isinstance(h, str) and h]
+                return df[keep].set_axis([header[i] for i in keep], axis=1)
+    raise ValueError(f"No table with the columns {list(required)} in {Path(path).name}. "
+                     "Tables found (page / table: header):\n  " + "\n  ".join(seen))
 
 
-def read_raw(path, sheet="", table=""):
+def read_raw(path, sheet="", table="", required=()):
     path = Path(path)
     if path.suffix == ".numbers":
-        return read_numbers(path, sheet, table)
+        return read_numbers(path, sheet, table, required)
     if path.suffix == ".csv":
         return pd.read_csv(path, dtype=str, keep_default_na=False)
     raise ValueError(f"Unsupported file type: {path.suffix}")
@@ -109,7 +129,8 @@ def get_data():
     key = (str(path), _mtime(path), _mtime(merchants_path), _mtime(CONFIG_PATH))
     if _cache["key"] != key:
         columns = {**DEFAULT_COLUMNS, **config.get("columns", {})}
-        raw = read_raw(path, sheet, table)
+        required = [src for src, name in columns.items() if name in processing.SCHEMA]
+        raw = read_raw(path, sheet, table, required)
         _cache["df"] = prepare(raw, columns, load_mapping(merchants_path), get_locations(config))
         _cache["key"] = key
     return _cache["df"]
@@ -134,7 +155,7 @@ def get_income():
     expenses = get_data()
     key = (str(path), _mtime(path), _mtime(CONFIG_PATH), _cache["key"])
     if _income_cache["key"] != key:
-        raw = read_raw(path, sheet, table)
+        raw = read_raw(path, sheet, table, required=["Month", "TOTAL"])
         _income_cache["df"] = processing.clean_income(
             raw, get_locations(config),
             since=expenses["month"].min(), until=expenses["month"].max())
