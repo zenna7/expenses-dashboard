@@ -1,91 +1,103 @@
-"""Overview: KPIs, monthly trend, category breakdown (click a bar to filter).
+"""Overall: all data, with the filter sidebar.
 
-The same page is registered once for all data ("Overall") and once per location
-(from config [locations]), each with its own tab. Only one is shown at a time,
-so they share component ids and callbacks.
+KPIs, monthly trend, cash flow, category breakdown (click to filter) and,
+at the bottom, the monthly spending of each flag on its own.
 """
-from functools import partial
-
 import dash
 from dash import Input, Output, State, callback, dcc, html
 
 from expenses import charts
-from expenses.data import get_data, get_locations
-from expenses.processing import apply_filters, monthly_totals, top_categories
+from expenses.components import (FLAG_LABELS, GRAPH_CONFIG, REFERENCE_LINE, card,
+                                 filter_sidebar, joined_card, kpis, panel, toggle)
+from expenses.data import get_data, get_income
+from expenses.settings import REST
+from expenses.processing import (FLAGS, apply_filters, cash_flow, filter_income,
+                                  monthly_totals, top_categories)
 
-GRAPH_CONFIG = {"displayModeBar": False}
+dash.register_page(__name__, path="/", name="Overall", order=0)
 
 
-def layout(location=None, **_):
-    return html.Div(className="page", children=[
-        dcc.Store(id="ov-location", data=location),
-        html.Div(id="ov-kpis", className="kpis"),
-        html.Section(className="card", children=[
-            html.Div(className="card-header", children=[
-                html.H3("Monthly spending"),
-                dcc.RadioItems(id="ov-trend-mode", inline=True, value="total",
-                               options=[{"label": "Total", "value": "total"},
-                                        {"label": "By category", "value": "category"}]),
+def layout(**_):
+    # A function, so the sidebar options refresh when the data file changes
+    return html.Div(className="with-sidebar", children=[
+        filter_sidebar(get_data()),
+        html.Div(className="page", children=[
+            html.Div(id="ov-kpis", className="kpis"),
+            card("Cash flow", "ov-cashflow",
+                 toggle("ov-cashflow-mode", [("monthly", "Monthly"),
+                                             ("cumulative", "Cumulative")], "monthly")),
+            joined_card(
+                panel("Monthly spending", "ov-trend",
+                      toggle("ov-trend-mode", [("total", "Total"),
+                                               ("category", "By category")], "total")),
+                panel("By category", "ov-categories",
+                      toggle("ov-category-mode", [("bars", "Bars"), ("pie", "Pie")], "bars")),
+            ),
+            html.Section(className="card", children=[
+                html.Div(className="card-header", children=[
+                    html.H3("Flagged expenses only"),
+                ]),
+                html.Div(className="flag-grid", children=[
+                    html.Div(className="flag-chart", children=[
+                        html.H4(id=f"ov-flag-title-{flag}"),
+                        dcc.Graph(id=f"ov-flag-{flag}", config=GRAPH_CONFIG),
+                    ]) for flag in FLAGS
+                ]),
             ]),
-            dcc.Graph(id="ov-trend", config=GRAPH_CONFIG),
-        ]),
-        html.Section(className="card", children=[
-            html.Div(className="card-header", children=[
-                html.H3("By category"),
-                html.Span("Click a bar to filter by it", className="hint"),
-            ]),
-            dcc.Graph(id="ov-categories", config=GRAPH_CONFIG),
         ]),
     ])
-
-
-dash.register_page(f"{__name__}.overall", path="/", name="Overall", order=0,
-                   layout=partial(layout, None))
-for i, name in enumerate(get_locations(), start=1):
-    dash.register_page(f"{__name__}.{name.lower()}", path=f"/{name.lower()}", name=name,
-                       order=i, layout=partial(layout, name))
-
-
-def kpi(label, value, sub=""):
-    return html.Div(className="kpi", children=[
-        html.Span(label, className="kpi-label"),
-        html.Strong(value, className="kpi-value"),
-        html.Span(sub, className="kpi-sub"),
-    ])
-
-
-def kpis(df):
-    totals = monthly_totals(df)
-    if totals.empty:
-        return [kpi("Total spent", "€ 0")]
-    avg, last = totals.mean(), totals.iloc[-1]
-    diff = (last - avg) / avg if avg else 0
-    return [
-        kpi("Total spent", f"€ {totals.sum():,.0f}", f"{len(df)} expenses"),
-        kpi("Monthly average", f"€ {avg:,.0f}", f"over {len(totals)} months"),
-        kpi(totals.index[-1].strftime("%B %Y"), f"€ {last:,.0f}",
-            f"{diff:+.0%} vs average"),
-    ]
 
 
 @callback(
     Output("ov-kpis", "children"),
     Output("ov-trend", "figure"),
+    Output("ov-cashflow", "figure"),
     Output("ov-categories", "figure"),
     Input("filter-state", "data"),
     Input("ov-trend-mode", "value"),
-    Input("ov-location", "data"),
+    Input("ov-category-mode", "value"),
+    Input("ov-cashflow-mode", "value"),
 )
-def update(state, mode, location):
-    state = {**(state or {}), "location": location}
+def update(state, mode, category_mode, cashflow_mode):
+    state = state or {}
     full = get_data()
     df = apply_filters(full, state)
-    trend = (charts.monthly_by_category(df, top_categories(full))
-             if mode == "category" else charts.monthly_trend(df))
+    order = top_categories(full)
+    trend = (charts.monthly_by_category(df, order, REFERENCE_LINE)
+             if mode == "category" else charts.monthly_trend(df, reference=REFERENCE_LINE))
+
+    income = filter_income(get_income(), state)
+    flow, sources = cash_flow(df, income) if not income.empty else (None, [])
+    cashflow = (charts.cash_flow_cumulative(flow) if cashflow_mode == "cumulative"
+                else charts.cash_flow_monthly(flow, sources))
+
     # The category chart ignores the category filter, so you can see and add others
     others = apply_filters(full, {**state, "categories": []})
-    bars = charts.category_bars(others, selected=state.get("categories", []))
-    return kpis(df), trend, bars
+    selected = state.get("categories", [])
+    categories = (charts.category_pie(others, order, selected)
+                  if category_mode == "pie" else charts.category_bars(others, selected))
+    return kpis(df, flow=flow), trend, cashflow, categories
+
+
+@callback(
+    *[Output(f"ov-flag-title-{flag}", "children") for flag in FLAGS],
+    *[Output(f"ov-flag-{flag}", "figure") for flag in FLAGS],
+    Input("filter-state", "data"),
+)
+def update_flags(state):
+    """One small monthly chart per flag, aligned on the same months. A flag's own
+    'Remove' toggle is ignored here (otherwise its chart would always be empty)."""
+    state = state or {}
+    full = get_data()
+    months = monthly_totals(apply_filters(full, state)).index
+    titles, figures = [], []
+    for flag in FLAGS:
+        remove = [f for f in state.get("remove", []) if f != flag]
+        only = apply_filters(full, {**state, "remove": remove, "flags": {flag: "only"}})
+        titles.append(f"{FLAG_LABELS[flag]} · € {only['amount'].sum():,.0f}")
+        figures.append(charts.monthly_trend(only, months=months if len(months) else None,
+                                            height=220))
+    return *titles, *figures
 
 
 @callback(
@@ -96,10 +108,13 @@ def update(state, mode, location):
     prevent_initial_call=True,
 )
 def toggle_category(click, selected):
-    """Clicking a bar adds/removes that category in the sidebar filter."""
+    """Clicking a bar or slice adds/removes that category in the sidebar filter."""
     if not click:
         return dash.no_update, None
-    category = click["points"][0]["y"]
+    point = click["points"][0]
+    category = point.get("label", point.get("y"))  # pie slices have a label, bars a y
+    if category == REST:  # the grouped small categories, not a real one
+        return dash.no_update, None
     selected = list(selected or [])
     if category in selected:
         selected.remove(category)

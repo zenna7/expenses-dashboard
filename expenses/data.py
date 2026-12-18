@@ -10,6 +10,7 @@ from expenses.mappings import load_mapping
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG_PATH = ROOT / "config.toml"
 SAMPLE_PATH = ROOT / "sample" / "expenses_sample.csv"
+SAMPLE_INCOME_PATH = ROOT / "sample" / "income_sample.csv"
 DEFAULT_MERCHANTS = "mappings/merchants.toml"
 
 # source column name -> canonical name (override in config.toml [columns])
@@ -33,6 +34,11 @@ DEFAULT_LOCATIONS = {
 }
 
 _cache = {"key": None, "df": None}
+_income_cache = {"key": None, "df": None}
+EMPTY_INCOME = pd.DataFrame({"month": pd.Series(dtype="datetime64[ns]"),
+                             "source": pd.Series(dtype=str),
+                             "amount": pd.Series(dtype=float),
+                             "location": pd.Series(dtype=str)})
 
 
 def load_config():
@@ -105,3 +111,30 @@ def get_data():
         _cache["df"] = prepare(raw, columns, load_mapping(merchants_path), get_locations(config))
         _cache["key"] = key
     return _cache["df"]
+
+
+def get_income():
+    """Return the income DataFrame (long format), or an empty one if not configured.
+
+    Reads config [income] (same file as [data] unless it has its own path),
+    otherwise the fake sample data. Only months covered by the expenses are kept.
+    """
+    config = load_config()
+    if config.get("data", {}).get("path"):
+        income_cfg = config.get("income")
+        if not income_cfg:
+            return EMPTY_INCOME
+        path = ROOT / income_cfg.get("path", config["data"]["path"])
+        sheet, table = income_cfg.get("sheet", ""), income_cfg.get("table", "")
+    else:
+        path, sheet, table = SAMPLE_INCOME_PATH, "", ""
+
+    expenses = get_data()
+    key = (str(path), _mtime(path), _mtime(CONFIG_PATH), _cache["key"])
+    if _income_cache["key"] != key:
+        raw = read_raw(path, sheet, table)
+        _income_cache["df"] = processing.clean_income(
+            raw, get_locations(config),
+            since=expenses["month"].min(), until=expenses["month"].max())
+        _income_cache["key"] = key
+    return _income_cache["df"]

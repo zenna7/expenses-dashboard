@@ -1,4 +1,4 @@
-"""Generate a FAKE expenses dataset in sample/ (same columns as the real table).
+"""Generate FAKE expenses and income datasets in sample/ (same columns as the real tables).
 
     python scripts/make_sample_data.py
 """
@@ -8,6 +8,8 @@ from datetime import date
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "sample" / "expenses_sample.csv"
+INCOME_OUT = OUT.parent / "income_sample.csv"
+INCOME_COLUMNS = ["Month", "Scholarship", "Parents", "Other (sum)", "TOTAL"]
 COLUMNS = ["Month", "Place", "Expense", "Category", "Additional Notes",
            "Long", "Experience", "Home trip", "Personal"]
 
@@ -83,6 +85,30 @@ def main():
         writer.writeheader()
         writer.writerows(rows)
     print(f"Wrote {len(rows)} fake rows to {OUT}")
+    make_income()
+
+
+def make_income():
+    """Aug 2025 - Aug 2027, pre-filled into the future like the real table:
+    scholarship known in advance, parents/other only for past months."""
+    rows = []
+    y, m = 2025, 8
+    while (y, m) <= (2027, 8):
+        past = (y, m) <= (2026, 11)
+        scholarship = 0 if (y, m) == (2025, 8) else 1400
+        parents = random.choice([0, 0, 50, 100, 200, 300]) if past else 0
+        other = round(random.choice([0, 0, 0, random.uniform(-15, 60)]), 2) if past else 0
+        rows.append({"Month": date(y, m, 1).strftime("%B %Y"),
+                     "Scholarship": scholarship,
+                     "Parents": parents if past else "",
+                     "Other (sum)": other if past else "",
+                     "TOTAL": round(scholarship + parents + other, 2)})
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    with open(INCOME_OUT, "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=INCOME_COLUMNS)
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f"Wrote {len(rows)} fake rows to {INCOME_OUT}")
 
 
 if __name__ == "__main__":

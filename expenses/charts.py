@@ -2,12 +2,14 @@
 import pandas as pd
 import plotly.graph_objects as go
 
-from expenses.processing import monthly_totals
+from expenses.processing import monthly_average, monthly_totals
+from expenses.settings import REST, category_color, month_shades, shade
 
-# Categorical palette, assigned in this fixed order (validated for colour-blind safety)
+# Categorical palette for everything that isn't a category (income sources, merchants,
+# single-series lines), assigned in this fixed order (validated for colour-blind safety).
+# Categories have fixed colours of their own: see expenses/settings.py
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600",
           "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
-OTHER = "#b3b3b3"
 MUTED = "#cce3fd"     # unselected bars when a selection is active
 TEXT = "#191919"
 TEXT_2 = "#666666"
@@ -38,6 +40,23 @@ def _month_ticks(fig, n_months):
                      dtick="M1" if n_months <= 12 else None)
 
 
+def _hline(fig, y, label, dash):
+    """Horizontal reference line with its label on the right."""
+    fig.add_hline(y=y, line=dict(color=TEXT_2, width=1, dash=dash),
+                  annotation_text=label, annotation_position="top right",
+                  annotation_font_color=TEXT_2)
+
+
+def _highlight(fig, months):
+    """Shade the given months (e.g. the ones selected on a city page)."""
+    for m in months:
+        m = pd.Timestamp(m)
+        prev, nxt = m - pd.DateOffset(months=1), m + pd.DateOffset(months=1)
+        # from halfway to the previous month to halfway to the next: adjacent bands touch
+        fig.add_vrect(x0=m - (m - prev) / 2, x1=m + (nxt - m) / 2,
+                      fillcolor=SERIES[0], opacity=0.08, line_width=0, layer="below")
+
+
 def empty(message="No expenses match the filters", height=320):
     fig = go.Figure()
     fig.add_annotation(text=message, showarrow=False, font=dict(color=TEXT_2, size=14))
@@ -46,66 +65,76 @@ def empty(message="No expenses match the filters", height=320):
     return _style(fig, height)
 
 
-def monthly_trend(df):
-    """Single line: total per month, with the average as a dotted reference."""
-    totals = monthly_totals(df)
+def monthly_trend(df, partial=(), reference=None, months=None, height=320, highlight=()):
+    """Single line: total per month, with the average as a dotted reference and an
+    optional fixed reference line. Partial months get a hollow marker and are left
+    out of the average."""
+    totals = monthly_totals(df, months)
     if totals.empty:
-        return empty()
+        return empty(height=height)
+    is_partial = totals.index.isin(partial)
     fig = go.Figure(go.Scatter(
         x=totals.index, y=totals.values, mode="lines+markers",
-        line=dict(color=SERIES[0], width=2), marker=dict(size=8, color=SERIES[0]),
-        hovertemplate="€ %{y:,.2f}<extra></extra>",
+        line=dict(color=SERIES[0], width=2),
+        marker=dict(size=8, color=[SURFACE if p else SERIES[0] for p in is_partial],
+                    line=dict(color=SERIES[0], width=2)),
+        customdata=["partial month · not in average" if p else "" for p in is_partial],
+        hovertemplate="€ %{y:,.2f}<br><i>%{customdata}</i><extra></extra>",
     ))
-    avg = totals.mean()
-    fig.add_hline(y=avg, line=dict(color=TEXT_2, width=1, dash="dot"),
-                  annotation_text=f"avg € {avg:,.0f}", annotation_position="top left",
-                  annotation_font_color=TEXT_2)
+    avg = monthly_average(totals, partial)
+    _hline(fig, avg, f"avg € {avg:,.0f}", "dot")
+    if reference:
+        _hline(fig, reference, f"€ {reference:,.0f}", "dash")
+    _highlight(fig, highlight)
     fig.update_layout(hovermode="x unified", showlegend=False)
     _month_ticks(fig, len(totals))
     fig.update_yaxes(tickprefix="€ ", rangemode="tozero")
-    return _style(fig, 320)
+    return _style(fig, height)
 
 
-def monthly_by_category(df, order):
-    """Stacked bars per month. `order` = categories that get their own colour
-    (max 8, decided on the full dataset so filters never repaint them); the rest is 'Other'."""
+def monthly_by_category(df, order, reference=None, highlight=()):
+    """Stacked bars per month. `order` = categories shown on their own (the biggest ones,
+    decided on the full dataset); the others are grouped as 'Rest'."""
     totals = monthly_totals(df)
     if totals.empty:
         return empty()
-    order = order[:len(SERIES)]
-    group = df["category"].where(df["category"].isin(order), "Other")
+    group = df["category"].where(df["category"].isin(order), REST)
     pivot = (df.assign(group=group)
                .pivot_table(index="month", columns="group", values="amount", aggfunc="sum")
                .reindex(totals.index).fillna(0.0))
 
     fig = go.Figure()
-    for i, name in enumerate([*order, "Other"]):
+    for name in [*order, REST]:
         if name not in pivot:
             continue
         fig.add_trace(go.Bar(
             x=pivot.index, y=pivot[name], name=name,
-            marker=dict(color=SERIES[i] if name != "Other" else OTHER,
-                        line=dict(color=SURFACE, width=2)),
+            marker=dict(color=category_color(name), line=dict(color=SURFACE, width=2)),
             hovertemplate="€ %{y:,.2f}<extra>" + name + "</extra>",
         ))
     fig.update_layout(barmode="stack", bargap=0.3, hovermode="x unified",
                       legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0, traceorder="normal",
                                   font=dict(color=TEXT)))
+    if reference:
+        _hline(fig, reference, f"€ {reference:,.0f}", "dash")
+    _highlight(fig, highlight)
     _month_ticks(fig, len(totals))
     fig.update_yaxes(tickprefix="€ ")
     return _style(fig, 360).update_layout(margin=dict(t=40))
 
 
 def category_bars(df, selected=()):
-    """Horizontal bars, largest on top. Selected categories stay coloured, others mute."""
+    """Horizontal bars, largest on top, in each category's colour.
+    Selected categories stay solid, the others fade."""
     if df.empty:
         return empty(height=200)
     totals = df.groupby("category")["amount"].sum().sort_values()
     share = totals / totals.sum()
-    colors = [SERIES[0] if not selected or c in selected else MUTED for c in totals.index]
     fig = go.Figure(go.Bar(
         x=totals.values, y=totals.index, orientation="h",
-        marker=dict(color=colors),
+        marker=dict(color=[category_color(c) for c in totals.index],
+                    opacity=[1 if not selected or c in selected else 0.25
+                             for c in totals.index]),
         text=[f"€ {v:,.0f} · {s:.0%}" for v, s in zip(totals.values, share.values)],
         textposition="outside", textfont=dict(color=TEXT_2), cliponaxis=False,
         hovertemplate="%{y}<br>€ %{x:,.2f}<extra></extra>",
@@ -114,3 +143,241 @@ def category_bars(df, selected=()):
     fig.update_xaxes(showticklabels=False, showline=False, showgrid=False)
     fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8)
     return _style(fig, 40 + 28 * len(totals)).update_layout(margin=dict(r=110))
+
+
+def category_pie(df, order, selected=()):
+    """Pie of categories (`order` + 'Rest'), in each category's colour.
+    Selected categories are pulled out of the pie."""
+    if df.empty:
+        return empty(height=360)
+    group = df["category"].where(df["category"].isin(order), REST)
+    totals = df.groupby(group)["amount"].sum()
+    names = [n for n in [*order, REST] if n in totals.index]
+    colors = [category_color(n) for n in names]
+    fig = go.Figure(go.Pie(
+        labels=names, values=[totals[n] for n in names], sort=False, direction="clockwise",
+        marker=dict(colors=colors, line=dict(color=SURFACE, width=2)),
+        pull=[0.08 if n in selected else 0 for n in names],
+        texttemplate="%{label}<br>%{percent:.0%}", textposition="outside",
+        textfont=dict(color=TEXT), insidetextorientation="horizontal",
+        hovertemplate="%{label}<br>€ %{value:,.2f} · %{percent}<extra></extra>",
+    ))
+    fig.update_layout(showlegend=False)
+    return _style(fig, 420).update_layout(margin=dict(t=30, b=30, l=30, r=30))
+
+
+def cash_flow_monthly(flow, sources, highlight=()):
+    """Income as bars stacked by source (negatives go below zero), expenses as a line."""
+    if flow is None or flow.empty:
+        return empty("No income data")
+    fig = go.Figure()
+    for i, source in enumerate(sources):
+        fig.add_trace(go.Bar(
+            x=flow.index, y=flow[source], name=source,
+            marker=dict(color=SERIES[i % len(SERIES)], line=dict(color=SURFACE, width=2)),
+            hovertemplate="€ %{y:,.2f}<extra>" + source + "</extra>",
+        ))
+    fig.add_trace(go.Scatter(
+        x=flow.index, y=flow["expenses"], name="Expenses", mode="lines+markers",
+        line=dict(color=TEXT, width=2), marker=dict(size=8, color=TEXT),
+        customdata=flow["net"],
+        hovertemplate="€ %{y:,.2f}<br>net € %{customdata:+,.2f}<extra>Expenses</extra>",
+    ))
+    _highlight(fig, highlight)
+    fig.update_layout(barmode="relative", bargap=0.3, hovermode="x unified",
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0,
+                                  traceorder="normal", font=dict(color=TEXT)))
+    _month_ticks(fig, len(flow))
+    fig.update_yaxes(tickprefix="€ ")
+    return _style(fig, 360).update_layout(margin=dict(t=40))
+
+
+def cash_flow_cumulative(flow, highlight=()):
+    """Running balance: total income minus total expenses so far."""
+    if flow is None or flow.empty:
+        return empty("No income data")
+    balance = flow["net"].cumsum()
+    fig = go.Figure(go.Scatter(
+        x=flow.index, y=balance, mode="lines+markers",
+        line=dict(color=SERIES[0], width=2), marker=dict(size=8, color=SERIES[0]),
+        customdata=flow["net"],
+        hovertemplate="balance € %{y:,.2f}<br>this month € %{customdata:+,.2f}<extra></extra>",
+    ))
+    fig.add_hline(y=0, line=dict(color=TEXT_2, width=1))
+    _highlight(fig, highlight)
+    fig.update_layout(hovermode="x unified", showlegend=False)
+    _month_ticks(fig, len(flow))
+    fig.update_yaxes(tickprefix="€ ")
+    return _style(fig, 320)
+
+
+# ── city pages: month selection and month views ──────────────
+
+SEQUENTIAL = [[0, "#f3f8fe"], [0.25, "#9dc8f7"], [0.5, "#519ced"],
+              [0.75, "#1b64be"], [1, "#0e3d7e"]]
+
+
+def month_strip(totals, selected=(), partial=()):
+    """Bar per month. Selected months coloured, others muted, partial months hatched
+    and marked ½."""
+    if totals.empty:
+        return empty(height=170)
+    selected = {pd.Timestamp(m) for m in selected}
+    is_partial = [m in partial for m in totals.index]
+    fig = go.Figure(go.Bar(
+        x=totals.index, y=totals.values,
+        marker=dict(color=[SERIES[0] if m in selected else MUTED for m in totals.index],
+                    pattern=dict(shape=["/" if p else "" for p in is_partial],
+                                 fgcolor=SURFACE, size=6)),
+        text=["½" if p else "" for p in is_partial], textposition="outside",
+        textfont=dict(color=TEXT_2), cliponaxis=False,
+        hovertemplate="%{x|%B %Y}<br>€ %{y:,.2f}<extra></extra>",
+    ))
+    fig.update_layout(bargap=0.25, showlegend=False, dragmode=False)
+    fig.update_xaxes(tickformat="%b %y", dtick="M1")
+    fig.update_yaxes(tickprefix="€ ", nticks=4)
+    return _style(fig, 170).update_layout(margin=dict(t=16))
+
+
+def category_vs_average(df, average, selected=None):
+    """This month's spending per category (bars) against the city's usual month (ticks).
+    Bars in each category's colour; a selected category stays solid, the others fade."""
+    if df.empty:
+        return empty("No expenses this month", height=200)
+    month = df.groupby("category")["amount"].sum()
+    cats = month.index.union(average.index)
+    table = pd.DataFrame({"month": month.reindex(cats, fill_value=0.0),
+                          "avg": average.reindex(cats, fill_value=0.0)})
+    table = table.sort_values(["month", "avg"])
+    diff = table["month"] - table["avg"]
+    fig = go.Figure([
+        go.Bar(x=table["month"], y=table.index, orientation="h", name="This month",
+               showlegend=False,
+               marker=dict(color=[category_color(c) for c in table.index],
+                           opacity=[1 if not selected or c == selected else 0.25
+                                    for c in table.index]),
+               customdata=diff,
+               hovertemplate="%{y}<br>€ %{x:,.2f} · %{customdata:+,.0f} vs avg<extra></extra>"),
+        # legend-only entry: bars have one colour per category, so a neutral swatch
+        go.Bar(x=[None], y=[None], name="This month", marker=dict(color=TEXT_2)),
+        go.Scatter(x=table["avg"], y=table.index, mode="markers", name="City average",
+                   marker=dict(symbol="line-ns", size=18, line=dict(width=3, color=TEXT)),
+                   hovertemplate="average € %{x:,.2f}<extra></extra>"),
+    ])
+    fig.update_layout(bargap=0.35, hovermode="closest", dragmode=False,
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0,
+                                  font=dict(color=TEXT)))
+    fig.update_xaxes(tickprefix="€ ", showgrid=True, gridcolor=GRID)
+    fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8)
+    return _style(fig, 70 + 26 * len(table)).update_layout(margin=dict(t=40))
+
+
+def _merchant_totals(df):
+    """Per merchant group: total, number of expenses and main category
+    (the category with most of its spending, which gives the merchant its colour)."""
+    by_cat = df.groupby(["merchant_group", "category"])["amount"].sum()
+    main = by_cat.groupby(level=0).idxmax().map(lambda key: key[1])
+    out = df.groupby("merchant_group")["amount"].agg(["sum", "count"])
+    out["category"] = main
+    out["color"] = [category_color(c) for c in out["category"]]
+    return out
+
+
+def merchant_bars(df):
+    """Every merchant group, largest on top, in the colour of its category."""
+    if df.empty:
+        return empty("No expenses", height=200)
+    m = _merchant_totals(df).sort_values("sum")
+    fig = go.Figure(go.Bar(
+        x=m["sum"], y=m.index, orientation="h", marker=dict(color=m["color"]),
+        text=[f"€ {v:,.0f}" for v in m["sum"]], textposition="outside",
+        textfont=dict(color=TEXT_2), cliponaxis=False,
+        customdata=list(zip(m["count"], m["category"])),
+        hovertemplate="%{y} · %{customdata[1]}<br>€ %{x:,.2f} · %{customdata[0]} expenses"
+                      "<extra></extra>",
+    ))
+    fig.update_layout(bargap=0.35, showlegend=False)
+    fig.update_xaxes(showticklabels=False, showline=False, showgrid=False)
+    fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8)
+    return _style(fig, 40 + 26 * len(m)).update_layout(margin=dict(r=70))
+
+
+def merchant_pie(df):
+    """Every merchant group as a slice, in the colour of its category. Slices are grouped
+    by category (biggest category first), so same-coloured slices sit together.
+    Only slices of 3% or more get a label."""
+    if df.empty:
+        return empty("No expenses", height=380)
+    m = _merchant_totals(df)
+    m["category_total"] = m.groupby("category")["sum"].transform("sum")
+    m = m.sort_values(["category_total", "category", "sum"], ascending=[False, True, False])
+    share = m["sum"] / m["sum"].sum()
+    fig = go.Figure(go.Pie(
+        labels=m.index, values=m["sum"], sort=False, direction="clockwise",
+        marker=dict(colors=m["color"], line=dict(color=SURFACE, width=2)),
+        texttemplate=["%{label}<br>%{percent:.0%}" if s >= 0.03 else "" for s in share],
+        textposition="outside", textfont=dict(color=TEXT),
+        customdata=m["category"],
+        hovertemplate="%{label} · %{customdata}<br>€ %{value:,.2f} · %{percent}<extra></extra>",
+    ))
+    fig.update_layout(showlegend=False)
+    return _style(fig, 400).update_layout(margin=dict(t=30, b=30, l=30, r=30))
+
+
+def category_grouped(df, months, labels, selected=None):
+    """2-4 months side by side: one bar per month inside each category, in the category's
+    colour with one shade per month (earliest lightest). Legend shows the shades in grey."""
+    if df.empty:
+        return empty(height=200)
+    pivot = (df.pivot_table(index="category", columns="month", values="amount", aggfunc="sum")
+               .reindex(columns=months).fillna(0.0))
+    pivot = pivot.loc[pivot.sum(axis=1).sort_values().index]
+    shades = month_shades(len(months))
+    fig = go.Figure()
+    # Horizontal groups stack the first trace at the bottom, so add them in reverse
+    # to read top-down in month order (legend reversed to match)
+    for i, (m, label) in reversed(list(enumerate(zip(months, labels)))):
+        colors = [shade(category_color(c), shades[i]) for c in pivot.index]
+        fig.add_trace(go.Bar(
+            x=pivot[m], y=pivot.index, orientation="h", name=label, showlegend=False,
+            marker=dict(color=colors, line=dict(color=SURFACE, width=1),
+                        opacity=[1 if not selected or c == selected else 0.25
+                                 for c in pivot.index]),
+            # hover text in the bar's colour instead of the month name aside
+            hoverlabel=dict(font=dict(color=colors), bordercolor=colors),
+            hovertemplate="%{y}<br>€ %{x:,.2f}<extra></extra>",
+        ))
+        # legend-only entry: the month's shade, in grey
+        fig.add_trace(go.Bar(x=[None], y=[None], name=label,
+                             marker=dict(color=shade("#8c8c8c", shades[i]))))
+    fig.update_layout(barmode="group", bargap=0.25, bargroupgap=0.05, hovermode="closest",
+                      dragmode=False,
+                      legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0,
+                                  traceorder="reversed", font=dict(color=TEXT)))
+    fig.update_xaxes(tickprefix="€ ", showgrid=True, gridcolor=GRID)
+    fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8)
+    return _style(fig, 70 + len(pivot) * (10 + 9 * len(months))).update_layout(margin=dict(t=40))
+
+
+def category_heatmap(df, months, labels, selected=None):
+    """5+ months: categories x months, darker = more spending."""
+    if df.empty:
+        return empty(height=200)
+    pivot = (df.pivot_table(index="category", columns="month", values="amount", aggfunc="sum")
+               .reindex(columns=months).fillna(0.0))
+    pivot = pivot.loc[pivot.sum(axis=1).sort_values().index]
+    fig = go.Figure(go.Heatmap(
+        z=pivot.values, x=labels, y=pivot.index, colorscale=SEQUENTIAL, xgap=2, ygap=2,
+        text=[[f"{v:,.0f}" if v else "" for v in row] for row in pivot.values],
+        texttemplate="%{text}", textfont=dict(size=11),
+        hovertemplate="%{y} · %{x}<br>€ %{z:,.2f}<extra></extra>",
+        colorbar=dict(tickprefix="€ ", thickness=10, outlinewidth=0),
+    ))
+    if selected in pivot.index:
+        row = list(pivot.index).index(selected)
+        fig.add_shape(type="rect", x0=-0.5, x1=len(labels) - 0.5, y0=row - 0.5, y1=row + 0.5,
+                      line=dict(color=TEXT, width=2))
+    fig.update_layout(dragmode=False)
+    fig.update_xaxes(showline=False, side="top")
+    fig.update_yaxes(showgrid=False, tickfont=dict(color=TEXT), ticklabelstandoff=8)
+    return _style(fig, 60 + 28 * len(pivot)).update_layout(margin=dict(t=30))

@@ -7,6 +7,12 @@ path = "data/expenses.numbers"
 sheet = ""
 table = ""
 
+[income]
+# Income table: Month, one column per source, TOTAL. Read from the same file as
+# [data] unless you add a path here. Set sheet/table to where the table lives.
+sheet = "Income"
+table = ""
+
 [mappings]
 merchants = "mappings/merchants.toml"
 
