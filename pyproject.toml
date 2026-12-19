@@ -3,6 +3,7 @@ name = "expenses-dashboard"
 version = "0.1.0"
 description = "Personal expense tracker dashboard built with Dash"
 readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = [
     "dash>=2.17",

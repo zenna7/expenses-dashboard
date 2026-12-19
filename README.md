@@ -13,6 +13,7 @@
   <img alt="Python" src="https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white">
   <img alt="Dash" src="https://img.shields.io/badge/Dash-Plotly-119DFF?logo=plotly&logoColor=white">
   <img alt="Runs locally" src="https://img.shields.io/badge/data-stays%20on%20your%20machine-2e7d32">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-lightgrey">
 </p>
 
 ![Overall page](docs/screenshots/overall.png)
@@ -57,6 +58,7 @@ The design decisions, and every feature request, are mine.
 - [Project structure](#project-structure)
 - [Privacy](#privacy)
 - [Tests](#tests)
+- [License](#license)
 
 ---
 
@@ -350,3 +352,9 @@ charts, [pandas](https://pandas.pydata.org/) for the data,
 [numbers-parser](https://github.com/masaccio/numbers-parser) to read Apple Numbers files,
 [pywebview](https://pywebview.flowrl.com/) for the desktop window, and
 [Claude](https://claude.ai) as a coding partner.
+
+---
+
+## License
+
+[MIT](LICENSE) © 2026 Marco Zennaro
